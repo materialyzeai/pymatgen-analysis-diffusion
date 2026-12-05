@@ -308,8 +308,11 @@ class DiffusionAnalyzer(MSONable):
             self.conductivity_components = np.array([0.0, 0.0, 0.0])
             self.max_framework_displacement = 0.0
         else:
-            framework_disp = self.disp[framework_indices]
-            drift = np.average(framework_disp, axis=0)[None, :, :]
+            if framework_indices:
+                framework_disp = self.disp[framework_indices]
+                drift = np.average(framework_disp, axis=0)[None, :, :]
+            else:
+                drift = np.zeros((1, self.disp.shape[1], self.disp.shape[2]))
 
             # drift corrected position
             dc = self.disp - drift
@@ -453,7 +456,9 @@ class DiffusionAnalyzer(MSONable):
             self.drift = drift
             self.corrected_displacements = dc
             self.max_ion_displacements = np.max(np.sum(dc**2, axis=-1) ** 0.5, axis=1)
-            self.max_framework_displacement = np.max(self.max_ion_displacements[framework_indices])
+            self.max_framework_displacement = (
+                float(np.max(self.max_ion_displacements[framework_indices])) if framework_indices else 0.0
+            )
             self.msd = msd
             self.mscd = mscd
             self.haven_ratio = self.diffusivity / self.chg_diffusivity
@@ -548,6 +553,9 @@ class DiffusionAnalyzer(MSONable):
         Notes:
             The method doesn't apply to NPT-AIMD simulation analysis.
         """
+        if not self.framework_indices:
+            raise ValueError("No framework ions found to calculate framework RMS displacement.")
+
         if self.lattices is not None and len(self.lattices) > 1:
             warnings.warn("Note the method doesn't apply to NPT-AIMD simulation analysis!")
 
