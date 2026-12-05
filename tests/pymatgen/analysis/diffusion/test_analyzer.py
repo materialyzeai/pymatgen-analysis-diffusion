@@ -485,3 +485,57 @@ class DiffusionAnalyzerTest(PymatgenTest):
 
         ax = d.get_msd_plot()
         assert isinstance(ax, mpl.axes.Axes)
+
+    def test_no_framework_ions(self) -> None:
+        lattice = Lattice.cubic(4.29)
+        base_coords = np.array([[0.0, 0.0, 0.0], [0.5, 0.5, 0.5]])
+        rng = np.random.default_rng(42)
+        steps = rng.normal(loc=0.0, scale=0.02, size=(2, 60, 3))
+        steps[:, 0, :] = 0.0
+        frac_traj = base_coords[:, None, :] + np.cumsum(steps, axis=1)
+        structures = [Structure(lattice, ["Na", "Na"], frac_traj[:, t, :]) for t in range(60)]
+
+        d_raw = DiffusionAnalyzer.from_structures(
+            structures,
+            specie="Na",
+            temperature=300.0,
+            time_step=2,
+            step_skip=1,
+            smoothed=False,
+        )
+        assert d_raw.framework_indices == []
+        assert d_raw.indices == [0, 1]
+        assert d_raw.max_framework_displacement == 0.0
+        assert np.all(d_raw.drift == 0.0)
+        assert d_raw.corrected_displacements == pytest.approx(d_raw.disp)
+        assert np.isfinite(d_raw.diffusivity)
+        assert d_raw.diffusivity > 0.0
+        assert np.isfinite(d_raw.conductivity)
+        assert np.all(np.isfinite(d_raw.msd))
+
+        # Verify smoothed="max" mode, summary serialization, MSONable round-trip, and drift-corrected structures.
+        d_max = DiffusionAnalyzer(
+            d_raw.structure,
+            d_raw.disp,
+            specie="Na",
+            temperature=300.0,
+            time_step=20,
+            step_skip=1,
+            smoothed="max",
+            min_obs=2,
+        )
+        assert d_max.framework_indices == []
+        assert d_max.max_framework_displacement == 0.0
+        assert np.isfinite(d_max.diffusivity)
+        json.dumps(d_max.get_summary_dict(include_msd_t=True, include_mscd_t=True))
+
+        reconstructed = DiffusionAnalyzer.from_dict(d_max.as_dict())
+        assert reconstructed.max_framework_displacement == 0.0
+        assert reconstructed.diffusivity == pytest.approx(d_max.diffusivity)
+
+        corrected_structs = list(d_raw.get_drift_corrected_structures(0, 10, 5))
+        assert len(corrected_structs) == 2
+        assert corrected_structs[1].cart_coords - d_raw.structure.cart_coords == pytest.approx(d_raw.disp[:, 5, :])
+
+        with pytest.raises(ValueError, match="No framework ions"):
+            d_raw.get_framework_rms_plot()
